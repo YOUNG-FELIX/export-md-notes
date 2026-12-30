@@ -53,6 +53,8 @@ export class ExportModal extends Modal {
   private longformFitScale = 0.2;
   private longformZoomLabel: HTMLElement | null = null;
   private longformZoomBar: HTMLElement | null = null;
+  private controlsEl: HTMLElement | null = null;
+  private closed = false;
 
   constructor(app: App, private plugin: ExportMdNotesPlugin, private file: TFile) {
     super(app);
@@ -69,11 +71,13 @@ export class ExportModal extends Modal {
   }
 
   onOpen(): void {
+    this.closed = false;
     this.modalEl.addClass("xhs-export-modal");
     this.contentEl.createEl("h2", { text: "导出为图片" });
     const workspace = this.contentEl.createDiv({ cls: "xhs-export-workspace" });
     const sidebar = workspace.createDiv({ cls: "xhs-export-sidebar" });
     const controls = sidebar.createDiv({ cls: "xhs-export-controls" });
+    this.controlsEl = controls;
     this.renderControls(controls);
     const actions = sidebar.createDiv({ cls: "xhs-export-actions" });
     this.previewButton = new ButtonComponent(actions).setButtonText("刷新预览").onClick(() => void this.preview());
@@ -110,15 +114,28 @@ export class ExportModal extends Modal {
     this.longformViewport = this.longformHost.createDiv({ cls: "xhs-longform-viewport" });
     this.longformSizer = this.longformViewport.createDiv({ cls: "xhs-longform-sizer" });
     void this.migrateLegacyWatermarkPosition();
+    if (!this.plugin.areFontsLoaded()) {
+      void this.plugin.ensureFontsLoaded().then(() => {
+        if (this.closed || !this.controlsEl) return;
+        this.options.fontId = this.plugin.settings.fontId;
+        this.controlsEl.empty();
+        this.renderControls(this.controlsEl);
+      });
+    }
     this.schedulePreview(0);
   }
 
   onClose(): void {
-    if (this.previewTimer !== null) window.clearTimeout(this.previewTimer);
+    this.closed = true;
+    if (this.previewTimer !== null) {
+      window.clearTimeout(this.previewTimer);
+      this.previewTimer = null;
+    }
     this.markdownComponent?.unload();
     this.markdownComponent = null;
     this.longformRender?.component.unload();
     this.longformRender = null;
+    this.controlsEl = null;
   }
 
   private renderControls(container: HTMLElement): void {
@@ -572,8 +589,18 @@ export class ExportModal extends Modal {
   }
 
   private async preview(silent = false): Promise<void> {
-    if (!this.validate(!silent) || this.busy) return;
-    this.setBusy(true, "正在排版…");
+    if (this.closed || this.busy) return;
+    this.setBusy(true, "正在加载字体与排版…");
+    try {
+      await this.plugin.ensureFontsLoaded();
+    } catch (error) {
+      this.setBusy(false);
+      this.reportError(error);
+      return;
+    }
+    if (this.closed) { this.setBusy(false); return; }
+    if (!this.validate(!silent)) { this.setBusy(false); return; }
+    if (this.statusText) this.statusText.textContent = "正在排版…";
     if (isLongform(this.options.aspectId)) {
       await this.previewLongform();
       return;
@@ -635,9 +662,17 @@ export class ExportModal extends Modal {
       if (this.markdownEl) this.markdownEl.style.display = showLongform ? "none" : "";
       if (!this.longformHost || !this.longformViewport || !this.longformSizer) return;
       this.longformHost.style.display = showLongform ? "" : "none";
+      this.longformRender?.component.unload();
+      this.longformRender = null;
       this.longformSizer.empty();
-      this.longformRender = await renderNoteLongform(this.app, this.file, this.longformSizer, this.options.longformWidth, this.longformAuthor(), this.longformStyle());
-      await this.longformRender.ready;
+      const render = await renderNoteLongform(this.app, this.file, this.longformSizer, this.options.longformWidth, this.longformAuthor(), this.longformStyle());
+      if (this.closed) {
+        render.component.unload();
+        return;
+      }
+      this.longformRender = render;
+      await render.ready;
+      if (this.closed) return;
       this.ensureLongformWatermark();
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       this.longformViewport.scrollLeft = 0;
@@ -834,6 +869,7 @@ export class ExportModal extends Modal {
     this.markdownComponent = null;
     this.markdownEl.empty();
     const source = await this.app.vault.cachedRead(this.file);
+    if (this.closed || !this.markdownEl) return;
     this.markdownComponent = new Component();
     this.markdownComponent.load();
     try {
@@ -859,9 +895,11 @@ export class ExportModal extends Modal {
   }
 
   private async export(): Promise<void> {
-    if (!this.validate() || this.busy) return;
+    if (this.closed || this.busy) return;
+    await this.plugin.ensureFontsLoaded();
+    if (this.closed || !this.validate()) return;
     const confirmed = await this.confirmExport();
-    if (!confirmed) return;
+    if (!confirmed || this.closed) return;
     this.setBusy(true, "正在准备…");
     if (isLongform(this.options.aspectId)) {
       await this.exportLongform();

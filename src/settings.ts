@@ -54,6 +54,11 @@ export class XhsLongformSettingTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this; containerEl.empty();
+    if (!this.plugin.areFontsLoaded()) {
+      void this.plugin.ensureFontsLoaded().then(() => {
+        if (this.containerEl.isConnected) this.display();
+      });
+    }
     new Setting(containerEl).setName("封面与作者").setHeading();
     this.renderCoverSettings(containerEl);
     new Setting(containerEl).setName("图片比例").setDesc(isLongform(this.plugin.settings.aspectId) ? "长图模式：按内容自动计算高度，导出为单张长图。" : "预览与导出均按该比例排版。").addDropdown((dropdown) => {

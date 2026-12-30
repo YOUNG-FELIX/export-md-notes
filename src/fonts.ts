@@ -26,7 +26,8 @@ export const THEME_FONT_LABEL = "跟随主题字体";
 export const CUSTOM_FONT_DIR = ".export-md-notes/fonts";
 
 export async function loadHandwritingFonts(app: App, customFonts: CustomFontConfig[], cache: FontAssetCache): Promise<LoadedFont[]> {
-  const system = await Promise.all(SYSTEM_HANDWRITING_FONTS.map(loadSystemFont));
+  const detector = createSystemFontDetector();
+  const system = SYSTEM_HANDWRITING_FONTS.map((font) => loadSystemFont(font, detector));
   const downloadable = await Promise.all(DOWNLOADABLE_HANDWRITING_FONTS.map((font) => loadCachedFont(font, cache)));
   const custom = await Promise.all(customFonts.map(async (font): Promise<LoadedFont> => {
     const family = `XhsCustom${font.id.replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -66,8 +67,8 @@ export function loadedDownloadableFont(font: DownloadableFontDefinition, url: st
   return { ...definition, available: Boolean(url), faceCss: url ? fontFaceCss(font.family, url, font.format) : "" };
 }
 
-async function loadSystemFont(font: FontDefinition & { localNames: string[] }): Promise<LoadedFont> {
-  const family = font.localNames.find(systemFontAvailable);
+function loadSystemFont(font: FontDefinition & { localNames: string[] }, isAvailable: (family: string) => boolean): LoadedFont {
+  const family = font.localNames.find(isAvailable);
   return family
     ? { ...font, family, available: true, faceCss: "" }
     : { ...font, available: false, faceCss: "" };
@@ -76,18 +77,26 @@ async function loadSystemFont(font: FontDefinition & { localNames: string[] }): 
 const FONT_TEST_TEXT = "mmmmmmmmmmWW@#苹方简体字体测试0123456789";
 const FONT_TEST_FALLBACKS = ["monospace", "serif", "sans-serif"] as const;
 
-function systemFontAvailable(family: string): boolean {
-  const canvas = document.body.createEl("canvas");
-  canvas.remove();
+function createSystemFontDetector(): (family: string) => boolean {
+  if (typeof document === "undefined") return () => false;
+  const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
-  if (!context) return false;
+  if (!context) return () => false;
   const measure = (stack: string): number => {
     context.font = `72px ${stack}`;
     return context.measureText(FONT_TEST_TEXT).width;
   };
   const fallbackWidths = FONT_TEST_FALLBACKS.map((fallback) => measure(fallback));
-  const candidateWidths = FONT_TEST_FALLBACKS.map((fallback) => measure(`"${family.replaceAll('"', '\\"')}",${fallback}`));
-  return fontWidthsDiffer(fallbackWidths, candidateWidths);
+  const cache = new Map<string, boolean>();
+  return (family: string): boolean => {
+    const cached = cache.get(family);
+    if (cached !== undefined) return cached;
+    const escaped = family.replaceAll('"', '\\"');
+    const candidateWidths = FONT_TEST_FALLBACKS.map((fallback) => measure(`"${escaped}",${fallback}`));
+    const result = fontWidthsDiffer(fallbackWidths, candidateWidths);
+    cache.set(family, result);
+    return result;
+  };
 }
 
 function fontFaceCss(family: string, url: string, format: FontFormat): string {

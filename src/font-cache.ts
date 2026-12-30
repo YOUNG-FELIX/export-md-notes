@@ -10,11 +10,12 @@ type CachedFontRecord = { id: string; sha256: string; bytes: ArrayBuffer };
 
 export class FontAssetCache {
   private objectUrls = new Map<string, string>();
+  private dbPromise: Promise<IDBDatabase> | null = null;
 
   async get(font: DownloadableFontDefinition): Promise<string | null> {
     const existing = this.objectUrls.get(font.id);
     if (existing) return existing;
-    const record = await getRecord(font.id);
+    const record = await this.getRecord(font.id);
     if (!record || record.sha256 !== font.sha256) return null;
     return this.createObjectUrl(font, record.bytes);
   }
@@ -27,22 +28,62 @@ export class FontAssetCache {
     if (digest !== font.sha256) throw new Error("字体校验失败，下载内容与发布版本不一致");
     try { await new FontFace(font.family, bytes).load(); }
     catch { throw new Error("下载的字体无法加载"); }
-    await putRecord({ id: font.id, sha256: font.sha256, bytes });
+    await this.putRecord({ id: font.id, sha256: font.sha256, bytes });
     this.revoke(font.id);
     return this.createObjectUrl(font, bytes);
   }
 
   async clear(): Promise<void> {
     for (const id of [...this.objectUrls.keys()]) this.revoke(id);
-    const db = await openDatabase();
+    const db = await this.getDatabase();
     const transaction = db.transaction(STORE_NAME, "readwrite");
     transaction.objectStore(STORE_NAME).clear();
     await transactionDone(transaction);
-    db.close();
   }
 
   dispose(): void {
     for (const id of [...this.objectUrls.keys()]) this.revoke(id);
+    const pending = this.dbPromise;
+    this.dbPromise = null;
+    if (pending) {
+      void pending.then((db) => {
+        try { db.close(); } catch { /* ignore */ }
+      }).catch(() => { /* ignore */ });
+    }
+  }
+
+  private getDatabase(): Promise<IDBDatabase> {
+    if (!this.dbPromise) {
+      this.dbPromise = openDatabase().then((db) => {
+        db.onversionchange = () => {
+          try { db.close(); } catch { /* ignore */ }
+          this.dbPromise = null;
+        };
+        db.onclose = () => {
+          this.dbPromise = null;
+        };
+        return db;
+      }).catch((err) => {
+        this.dbPromise = null;
+        throw err;
+      });
+    }
+    return this.dbPromise;
+  }
+
+  private async getRecord(id: string): Promise<CachedFontRecord | null> {
+    const db = await this.getDatabase();
+    const transaction = db.transaction(STORE_NAME, "readonly");
+    const raw = await idbRequest<unknown>(transaction.objectStore(STORE_NAME).get(id) as IDBRequest<unknown>);
+    await transactionDone(transaction);
+    return isCachedFontRecord(raw) ? raw : null;
+  }
+
+  private async putRecord(record: CachedFontRecord): Promise<void> {
+    const db = await this.getDatabase();
+    const transaction = db.transaction(STORE_NAME, "readwrite");
+    transaction.objectStore(STORE_NAME).put(record);
+    await transactionDone(transaction);
   }
 
   private createObjectUrl(font: DownloadableFontDefinition, bytes: ArrayBuffer): string {
@@ -57,23 +98,6 @@ export class FontAssetCache {
     URL.revokeObjectURL(url);
     this.objectUrls.delete(id);
   }
-}
-
-async function getRecord(id: string): Promise<CachedFontRecord | null> {
-  const db = await openDatabase();
-  const transaction = db.transaction(STORE_NAME, "readonly");
-  const raw = await idbRequest<unknown>(transaction.objectStore(STORE_NAME).get(id) as IDBRequest<unknown>);
-  await transactionDone(transaction);
-  db.close();
-  return isCachedFontRecord(raw) ? raw : null;
-}
-
-async function putRecord(record: CachedFontRecord): Promise<void> {
-  const db = await openDatabase();
-  const transaction = db.transaction(STORE_NAME, "readwrite");
-  transaction.objectStore(STORE_NAME).put(record);
-  await transactionDone(transaction);
-  db.close();
 }
 
 function openDatabase(): Promise<IDBDatabase> {

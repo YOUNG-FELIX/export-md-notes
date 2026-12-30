@@ -6,9 +6,20 @@ import type { ExportOptions, MotionBlock, Page } from "./types";
 import type { LoadedFont } from "./fonts";
 import { ensureVaultFolder, writeVaultBinary } from "./vault-utils";
 import type { ExportDestination } from "./export-location";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { exportMacLivePhoto, exportMotionOriginal, importPagesToPhotos, type MotionRect, type PhotosPageResource } from "./motion-export";
+
+type NodeFsPromises = typeof import("node:fs/promises");
+type NodePath = typeof import("node:path");
+
+function nodeFs(): NodeFsPromises {
+  if (!Platform.isDesktopApp) throw new Error("写入电脑文件夹仅支持 Obsidian 桌面版");
+  return require("node:fs/promises") as NodeFsPromises;
+}
+
+function nodePath(): NodePath {
+  if (!Platform.isDesktopApp) throw new Error("写入电脑文件夹仅支持 Obsidian 桌面版");
+  return require("node:path") as NodePath;
+}
 
 export type MixedExportSummary = {
   pngCount: number;
@@ -78,7 +89,7 @@ async function readExportMeta(app: App, destination: ExportDestination): Promise
     } catch { return { exports: [] }; }
   }
   try {
-    const parsed = JSON.parse(await readFile(path.join(destination.directory, EXPORT_META_NAME), "utf8")) as ExportMeta;
+    const parsed = JSON.parse(await nodeFs().readFile(nodePath().join(destination.directory, EXPORT_META_NAME), "utf8")) as ExportMeta;
     return Array.isArray(parsed.exports) ? parsed : { exports: [] };
   } catch { return { exports: [] }; }
 }
@@ -88,7 +99,7 @@ async function writeExportMeta(app: App, destination: ExportDestination, meta: E
   if (destination.kind === "vault") {
     await app.vault.adapter.write(normalizePath(`${destination.directory}/${EXPORT_META_NAME}`), raw);
   } else {
-    await writeFile(path.join(destination.directory, EXPORT_META_NAME), raw, "utf8");
+    await nodeFs().writeFile(nodePath().join(destination.directory, EXPORT_META_NAME), raw, "utf8");
   }
 }
 
@@ -98,7 +109,7 @@ async function listExportFiles(app: App, destination: ExportDestination): Promis
       const listing = await app.vault.adapter.list(normalizePath(destination.directory));
       return listing.files.map((item) => item.split("/").pop() ?? item);
     }
-    return (await readdir(destination.directory)).filter((item) => /\.(png|jpe?g|pdf)$/i.test(item));
+    return (await nodeFs().readdir(destination.directory)).filter((item) => /\.(png|jpe?g|pdf)$/i.test(item));
   } catch { return []; }
 }
 
@@ -142,7 +153,7 @@ export async function exportPages(
 ): Promise<void> {
   const dir = destination.kind === "vault" ? normalizePath(destination.directory) : destination.directory;
   if (destination.kind === "vault") await ensureVaultFolder(app, dir);
-  else await mkdir(dir, { recursive: true });
+  else await nodeFs().mkdir(dir, { recursive: true });
   const digits = Math.max(2, String(pages.length).length);
   const fingerprint = exportFingerprint(options);
   const plan = await planExportFilenames(app, destination, pages.length, fingerprint, digits, noteName);
@@ -153,7 +164,7 @@ export async function exportPages(
     if (destination.kind === "vault") {
       await writeVaultBinary(app, normalizePath(`${dir}/${filename}`), binary);
     } else {
-      await writeFile(path.join(dir, filename), new Uint8Array(binary));
+      await nodeFs().writeFile(nodePath().join(dir, filename), new Uint8Array(binary));
     }
   }
   if (plan.created) {
@@ -176,7 +187,7 @@ export async function exportMixedPages(
 ): Promise<MixedExportSummary> {
   const dir = destination.kind === "vault" ? normalizePath(destination.directory) : destination.directory;
   if (destination.kind === "vault") await ensureVaultFolder(app, dir);
-  else await mkdir(dir, { recursive: true });
+  else await nodeFs().mkdir(dir, { recursive: true });
   const total = pages.length;
   const selected = selection && selection.length > 0
     ? selection.filter((p) => p >= 1 && p <= total)
@@ -210,10 +221,10 @@ export async function exportMixedPages(
     if (destination.kind === "vault") {
       await writeVaultBinary(app, normalizePath(`${dir}/${filename}`), snapshot.png);
     } else {
-      await writeFile(path.join(dir, filename), new Uint8Array(snapshot.png));
+      await nodeFs().writeFile(nodePath().join(dir, filename), new Uint8Array(snapshot.png));
     }
     summary.pngCount++;
-    if (hasLivePhotos) photosResources.push({ kind: "photo", path: path.join(destination.fullPath, filename) });
+    if (hasLivePhotos) photosResources.push({ kind: "photo", path: nodePath().join(destination.fullPath, filename) });
     if (motion && copyMotionOriginal) {
       if (!motion.filePath) throw new Error(`第 ${pageNo} 页的动态素材不可用`);
       await exportMotionOriginal(motion.filePath, destination.fullPath, `${prefix}-motion.${motion.format}`);
@@ -249,7 +260,7 @@ export async function exportLongformFile(
 ): Promise<string> {
   const dir = destination.kind === "vault" ? normalizePath(destination.directory) : destination.directory;
   if (destination.kind === "vault") await ensureVaultFolder(app, dir);
-  else await mkdir(dir, { recursive: true });
+  else await nodeFs().mkdir(dir, { recursive: true });
   const fingerprint = exportFingerprint(options);
   const plan = await planExportFilenames(app, destination, 1, fingerprint, 1, noteName, extension);
   const filename = plan.files[0]!;
@@ -338,10 +349,17 @@ async function prepareVideo(video: HTMLVideoElement): Promise<void> {
 async function mountPage(srcdoc: string, geom: ExportGeometry): Promise<HTMLIFrameElement> {
   const iframe = document.body.createEl("iframe");
   iframe.style.cssText = `position:fixed;left:-20000px;top:0;width:${geom.width}px;height:${geom.height}px;border:0;opacity:0;pointer-events:none`;
-  const ready = new Promise<void>((resolve) => {
+  const ready = new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      iframe.removeEventListener("load", loaded);
+      iframe.remove();
+      reject(new Error("页面渲染超时"));
+    }, 15000);
     const loaded = () => {
       if (!iframe.contentDocument?.querySelector(".xhs-card")) return;
-      iframe.removeEventListener("load", loaded); resolve();
+      window.clearTimeout(timer);
+      iframe.removeEventListener("load", loaded);
+      resolve();
     };
     iframe.addEventListener("load", loaded);
     iframe.srcdoc = srcdoc;

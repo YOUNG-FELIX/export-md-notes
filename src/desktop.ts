@@ -1,5 +1,4 @@
 import { Platform } from "obsidian";
-import { shell } from "electron";
 
 type ElectronDialog = {
   showOpenDialogSync(options: {
@@ -17,6 +16,12 @@ type ElectronWindow = Window & {
   };
 };
 
+function getElectronShell(): { openPath(path: string): Promise<string> } {
+  const electron = require("electron") as { shell?: { openPath(path: string): Promise<string> } };
+  if (!electron?.shell) throw new Error("当前 Obsidian 版本无法调用系统文件夹打开接口");
+  return electron.shell;
+}
+
 export function chooseComputerFolder(defaultPath?: string): string | null {
   if (!Platform.isDesktopApp) throw new Error("选择电脑文件夹仅支持 Obsidian 桌面版");
   const dialog = (window as ElectronWindow).electron?.remote?.dialog;
@@ -29,8 +34,8 @@ export function chooseComputerFolder(defaultPath?: string): string | null {
   return selected?.[0] ?? null;
 }
 
-export async function openComputerFolder(path: string): Promise<void> {
+export async function openComputerFolder(folderPath: string): Promise<void> {
   if (!Platform.isDesktopApp) throw new Error("打开电脑文件夹仅支持 Obsidian 桌面版");
-  const result = await shell.openPath(path);
+  const result = await getElectronShell().openPath(folderPath);
   if (result) throw new Error(result);
 }

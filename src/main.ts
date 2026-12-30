@@ -12,17 +12,13 @@ import { limitAuthorSubtitle } from "./cover";
 export default class ExportMdNotesPlugin extends Plugin {
   settings: XhsLongformSettings = { ...DEFAULT_SETTINGS };
   fonts: LoadedFont[] = [];
+  private fontsLoaded = false;
+  private fontsLoading: Promise<void> | null = null;
   private fontCache = new FontAssetCache();
   private fontDownloads = new Map<string, Promise<void>>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
-    await this.reloadFonts();
-    const selectedFont = this.fonts.find((font) => font.id === this.settings.fontId);
-    if (this.settings.fontId !== THEME_FONT_ID && (!selectedFont || (!selectedFont.available && selectedFont.source !== "downloadable"))) {
-      this.settings.fontId = fallbackHandwritingFontId(this.fonts);
-      await this.saveSettings();
-    }
     this.addCommand({
       id: "export-current-note-as-xhs-images",
       name: "导出当前笔记为长图/图片",
@@ -40,7 +36,33 @@ export default class ExportMdNotesPlugin extends Plugin {
     this.addSettingTab(new XhsLongformSettingTab(this.app, this));
   }
 
-  onunload(): void { this.fontCache.dispose(); }
+  onunload(): void {
+    this.fontCache.dispose();
+    this.fontsLoaded = false;
+    this.fontsLoading = null;
+  }
+
+  areFontsLoaded(): boolean {
+    return this.fontsLoaded;
+  }
+
+  async ensureFontsLoaded(): Promise<void> {
+    if (this.fontsLoaded) return;
+    if (!this.fontsLoading) {
+      this.fontsLoading = (async () => {
+        await this.reloadFonts();
+        const selectedFont = this.fonts.find((font) => font.id === this.settings.fontId);
+        if (this.settings.fontId !== THEME_FONT_ID && (!selectedFont || (!selectedFont.available && selectedFont.source !== "downloadable"))) {
+          this.settings.fontId = fallbackHandwritingFontId(this.fonts);
+          await this.saveSettings();
+        }
+        this.fontsLoaded = true;
+      })().finally(() => {
+        this.fontsLoading = null;
+      });
+    }
+    return this.fontsLoading;
+  }
 
   async loadSettings(): Promise<void> {
     const saved: unknown = await this.loadData();

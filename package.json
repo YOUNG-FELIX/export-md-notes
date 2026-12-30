@@ -1,11 +1,10 @@
 {
   "name": "export-md-notes",
-  "version": "1.6.26",
+  "version": "1.6.27",
   "description": "Obsidian plugin: export Markdown notes to long images or paginated Xiaohongshu-style cards",
   "private": true,
   "scripts": {
-    "build": "node build-1625.js",
-    "build:1624": "node build-1624.js"
+    "build": "node build.js"
   },
   "devDependencies": {
     "dom-to-image-more": "^3.11.0",

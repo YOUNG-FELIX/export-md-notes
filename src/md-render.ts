@@ -105,10 +105,10 @@ function copyThemeClasses(target: HTMLElement): void {
 
 function waitForStable(el: HTMLElement, settleMs: number, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
-    let timer = 0;
     let lastChange = Date.now();
     const observer = new MutationObserver(() => { lastChange = Date.now(); });
     observer.observe(el, { childList: true, subtree: true, characterData: true });
+    const start = Date.now();
     const loop = (): void => {
       const elapsed = Date.now() - lastChange;
       if (elapsed >= settleMs || Date.now() - start >= timeoutMs) {
@@ -116,9 +116,8 @@ function waitForStable(el: HTMLElement, settleMs: number, timeoutMs: number): Pr
         resolve();
         return;
       }
-      timer = window.setTimeout(loop, 120);
+      window.setTimeout(loop, 120);
     };
-    const start = Date.now();
     loop();
   });
 }
@@ -184,7 +183,6 @@ export async function renderNoteLongform(app: App, file: TFile, host: HTMLElemen
   const ready = (async () => {
     try { await document.fonts.ready; } catch { /* 忽略字体等待失败 */ }
     await waitForStable(markdownEl, DATAVIEW_SETTLE_MS, DATAVIEW_TIMEOUT_MS);
-    const palette = effectiveStyle.palette;
     const images = Array.from(markdownEl.querySelectorAll("img"));
     await Promise.allSettled(images.map((img) => img.decode().catch(() => undefined)));
   })();

@@ -1,9 +1,20 @@
-import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { Platform } from "obsidian";
 import livePhotoToolBase64 from "../assets/xhs-live-photo.live-photo-tool";
+
+type NodeChildProcess = typeof import("node:child_process");
+type NodeFsPromises = typeof import("node:fs/promises");
+type NodeOs = typeof import("node:os");
+type NodePath = typeof import("node:path");
+
+function getNodeModules(): { childProcess: NodeChildProcess; fs: NodeFsPromises; os: NodeOs; path: NodePath } {
+  if (!Platform.isDesktopApp) throw new Error("动态素材导出仅支持 Obsidian 桌面版");
+  return {
+    childProcess: require("node:child_process") as NodeChildProcess,
+    fs: require("node:fs/promises") as NodeFsPromises,
+    os: require("node:os") as NodeOs,
+    path: require("node:path") as NodePath
+  };
+}
 
 const IMPORT_PAGE_TO_PHOTOS_SCRIPT = `
 on run arguments
@@ -55,15 +66,16 @@ export async function exportMacLivePhoto(
   rect: MotionRect
 ): Promise<LivePhotoPair> {
   if (!Platform.isMacOS) throw new Error("直接导出实况照片仅支持 macOS");
-  const workDirectory = await mkdtemp(path.join(os.tmpdir(), "xhs-live-photo-"));
+  const { fs, os, path } = getNodeModules();
+  const workDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "xhs-live-photo-"));
   const pairDirectory = path.join(workDirectory, "pair");
   const toolPath = path.join(workDirectory, "xhs-live-photo");
   const coverPath = path.join(workDirectory, "cover.png");
   try {
-    await mkdir(destinationDirectory, { recursive: true });
-    await writeFile(toolPath, Buffer.from(livePhotoToolBase64, "base64"));
-    await chmod(toolPath, 0o755);
-    await writeFile(coverPath, new Uint8Array(coverPng));
+    await fs.mkdir(destinationDirectory, { recursive: true });
+    await fs.writeFile(toolPath, Buffer.from(livePhotoToolBase64, "base64"));
+    await fs.chmod(toolPath, 0o755);
+    await fs.writeFile(coverPath, new Uint8Array(coverPng));
     await run(toolPath, [
       coverPath,
       mediaPath,
@@ -76,11 +88,11 @@ export async function exportMacLivePhoto(
     ]);
     const photoPath = path.join(destinationDirectory, `${prefix}.jpg`);
     const pairedVideoPath = path.join(destinationDirectory, `${prefix}.mov`);
-    await copyFile(path.join(pairDirectory, "live-photo.jpg"), photoPath);
-    await copyFile(path.join(pairDirectory, "live-photo.mov"), pairedVideoPath);
+    await fs.copyFile(path.join(pairDirectory, "live-photo.jpg"), photoPath);
+    await fs.copyFile(path.join(pairDirectory, "live-photo.mov"), pairedVideoPath);
     return { photoPath, videoPath: pairedVideoPath };
   } finally {
-    await rm(workDirectory, { recursive: true, force: true });
+    await fs.rm(workDirectory, { recursive: true, force: true });
   }
 }
 
@@ -102,13 +114,15 @@ export async function importPagesToPhotos(
 }
 
 export async function exportMotionOriginal(sourcePath: string, destinationDirectory: string, filename: string): Promise<void> {
-  await mkdir(destinationDirectory, { recursive: true });
-  await copyFile(sourcePath, path.join(destinationDirectory, filename));
+  const { fs, path } = getNodeModules();
+  await fs.mkdir(destinationDirectory, { recursive: true });
+  await fs.copyFile(sourcePath, path.join(destinationDirectory, filename));
 }
 
 async function run(command: string, args: string[]): Promise<string> {
+  const { childProcess } = getNodeModules();
   return new Promise((resolve, reject) => {
-    execFile(command, args, { maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    childProcess.execFile(command, args, { maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         reject(new Error(stderr.trim() || error.message));
         return;

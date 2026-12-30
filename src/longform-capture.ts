@@ -23,7 +23,8 @@ export async function captureLongform(root: HTMLElement, options: CaptureOptions
   }
 
   // 整根渲染：dom-to-image-more 克隆完整元素生成 SVG，不做高度裁剪，内容不会缺块
-  const type = format === "jpg" ? "image/jpeg" : "image/png";
+  // PDF 底层使用 /Filter /DCTDecode 嵌入 JPEG，必须使用 image/jpeg 编码
+  const type = format === "jpg" || format === "pdf" ? "image/jpeg" : "image/png";
   const blob = await domtoimage.toBlob(root, { width, height, scale, quality: 0.92, type }) as Blob;
   if (format === "pdf") return buildPdfFromJpeg(new Uint8Array(await blob.arrayBuffer()), outWidth, outHeight);
   return await blob.arrayBuffer();
